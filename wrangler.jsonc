@@ -1,0 +1,17 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "zap-da-dupla",
+  "main": "src/index.js",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "directory": "./public",
+    "binding": "ASSETS"
+  },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "zap-da-dupla-db" }
+  ],
+  "kv_namespaces": [
+    { "binding": "FILES" }
+  ],
+  "observability": { "enabled": true }
+}
