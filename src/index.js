@@ -13,6 +13,8 @@ async function ensureSchema(db) {
       pass TEXT, salt TEXT, created INTEGER)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS sessions (
       token TEXT PRIMARY KEY, user_id TEXT, created INTEGER)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS clips (
+      id TEXT PRIMARY KEY, pair TEXT, mime TEXT, name TEXT, data TEXT)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS messages (
       id INTEGER PRIMARY KEY AUTOINCREMENT, pair TEXT, sender TEXT, recipient TEXT,
       kind TEXT, text TEXT, file_id TEXT, file_name TEXT, mime TEXT, size INTEGER,
@@ -165,7 +167,8 @@ async function api(req, env, url, path) {
     const id = parseInt(path.split('/').pop(), 10);
     const r = await db.prepare(`SELECT * FROM messages WHERE id = ? AND sender = ?`).bind(id, me.id).first();
     if (!r) return fail('Mensagem não encontrada.', 404);
-    if (r.file_id) await env.FILES.delete('f:' + r.file_id);
+    if (r.file_id?.length === 34) await db.prepare('DELETE FROM clips WHERE id = ?').bind(r.file_id).run();
+    else if (r.file_id) await env.FILES.delete('f:' + r.file_id);
     // Marca como apagada e cria um "aviso" que o polling do outro lado também recebe.
     await db.batch([
       db.prepare(`UPDATE messages SET kind = 'deleted', text = '', file_id = NULL, file_name = NULL, mime = NULL, size = NULL WHERE id = ?`).bind(id),
@@ -190,9 +193,14 @@ async function api(req, env, url, path) {
     const buf = await req.arrayBuffer();
     if (!buf.byteLength) return fail('Arquivo vazio.');
     if (buf.byteLength > MAX_FILE) return fail('Arquivo muito grande. O limite é 25 MB.', 413);
-    const fileId = rand(16);
+    // Small recordings need immediate cross-region reads. Legacy KV IDs have 32 hex digits.
+    const clip = mime.startsWith('audio/') && buf.byteLength <= 512 * 1024;
+    const fileId = rand(clip ? 17 : 16);
     const pair = pairOf(me.id, to);
-    await env.FILES.put('f:' + fileId, buf, { metadata: { pair, mime, name } });
+    if (clip) {
+      await db.prepare('INSERT INTO clips (id,pair,mime,name,data) VALUES (?,?,?,?,?)')
+        .bind(fileId, pair, mime, name, new Uint8Array(buf).toBase64()).run();
+    } else await env.FILES.put('f:' + fileId, buf, { metadata: { pair, mime, name } });
     const kind = forced === 'voice' ? 'voice' : kindFromMime(mime);
     const r = await db.prepare(
       `INSERT INTO messages (pair, sender, recipient, kind, text, file_id, file_name, mime, size, created)
@@ -203,7 +211,13 @@ async function api(req, env, url, path) {
 
   if (path.startsWith('/api/file/') && method === 'GET') {
     const fileId = path.slice('/api/file/'.length).replace(/[^a-f0-9]/g, '');
-    const { value, metadata } = await env.FILES.getWithMetadata('f:' + fileId, { type: 'arrayBuffer' });
+    let value, metadata;
+    if (fileId.length === 34) {
+      metadata = await db.prepare('SELECT pair,mime,name,data FROM clips WHERE id = ?').bind(fileId).first();
+      if (metadata) value = Uint8Array.fromBase64(metadata.data).buffer;
+    } else {
+      ({ value, metadata } = await env.FILES.getWithMetadata('f:' + fileId, { type: 'arrayBuffer' }));
+    }
     if (!value || !metadata) return fail('Arquivo não encontrado.', 404);
     if (!metadata.pair.split('__').includes(me.id)) return fail('Sem acesso.', 403);
     const total = value.byteLength;

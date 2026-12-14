@@ -60,7 +60,7 @@ button{cursor:pointer}
 
 <!-- ===== App ===== -->
 <style>
-#app{display:grid;grid-template-columns:minmax(280px,380px) minmax(0,1fr);height:100dvh;max-width:1500px;margin:0 auto;background:var(--panel)}
+#app{display:grid;grid-template-rows:minmax(0,1fr);grid-template-columns:minmax(280px,380px) minmax(0,1fr);height:100%;height:var(--screen,100dvh);max-width:1500px;margin:0 auto;background:var(--panel)}
 aside{display:flex;flex-direction:column;border-right:1px solid var(--line);background:var(--panel)}
 header{display:flex;align-items:center;gap:10px;min-height:60px;padding:8px 10px 8px 16px;padding-top:max(8px,env(safe-area-inset-top));background:var(--head);color:var(--headink)}
 header h1{font-size:18px;font-weight:600;margin:0;flex:1;line-height:1.15;overflow:hidden}
@@ -96,7 +96,10 @@ header h1 small{display:block;font-size:13px;font-weight:400;opacity:.85;white-s
 <style>
 main{display:flex;flex-direction:column;background:var(--bg);position:relative;background-image:radial-gradient(#8881 1px,transparent 1px);background-size:22px 22px}
 #back{display:none;margin-left:-8px}
-#msgs{flex:1;overflow-y:auto;padding:12px max(12px,5%);display:flex;flex-direction:column}
+aside,main,#list,#msgs{min-height:0;min-width:0}
+header,#composer,#msgs>*{flex-shrink:0}
+textarea,.voice audio{min-width:0}
+#msgs{flex:1 1 0;overscroll-behavior-y:contain;overflow-y:auto;padding:12px max(12px,5%);display:flex;flex-direction:column}
 .day{align-self:center;background:var(--panel);color:var(--mute);font-size:12.5px;padding:5px 12px;border-radius:8px;margin:12px 0 8px;box-shadow:0 1px 1px #0002}
 .b{position:relative;max-width:min(80%,520px);padding:6px 8px 6px;border-radius:9px;box-shadow:0 1px 1px #0002;margin-top:6px;font-size:15.5px}
 .b.cont{margin-top:2px}
@@ -110,7 +113,7 @@ main{display:flex;flex-direction:column;background:var(--bg);position:relative;b
 .b.media .txt{padding:4px 4px 0}
 .b.media .meta{margin-right:4px}
 .b img,.b video{display:block;max-width:100%;width:340px;max-height:380px;object-fit:cover;border-radius:6px;background:#0002}
-.b img{cursor:zoom-in}
+.b img{cursor:zoom-in;aspect-ratio:4/3;object-fit:contain}
 .b audio{display:block;width:280px;max-width:100%;height:44px}
 .voice{display:flex;align-items:center;gap:8px}
 .voice .mic{flex:none;width:34px;height:34px;border-radius:50%;background:var(--acc);display:grid;place-items:center}
@@ -218,7 +221,7 @@ const nameOf=id=>{const u=users.find(u=>u.id===id);return u?u.name:'Alguém'};
 // ---------- login ----------
 let mode='login';
 function setMode(m){mode=m;$('tlogin').setAttribute('aria-selected',m==='login');$('tsign').setAttribute('aria-selected',m==='signup');
-  $('fname').hidden=m!=='signup';$('ago').textContent=m==='signup'?'Criar conta':'Entrar';
+  $('finv').hidden=$('fname').hidden=m!=='signup';$('ago').textContent=m==='signup'?'Criar conta':'Entrar';
   $('ipass').autocomplete=m==='signup'?'new-password':'current-password';$('aerr').textContent=''}
 $('tlogin').onclick=()=>setMode('login');$('tsign').onclick=()=>setMode('signup');
 $('af').addEventListener('submit',async e=>{
@@ -247,7 +250,7 @@ async function poll(){
   clearTimeout(polling);
   try{
     const list=await api('/api/poll?after='+lastId);
-    if(list.length){ingest(list);}
+    if(list.length){ingest(list);lastId=Math.max(lastId,list.at(-1).id)}
     err('');
   }catch(e){if(e.message!=='auth')err('Sem conexão. Tentando de novo…')}
   if($('app').hidden)return;
@@ -258,12 +261,14 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden&&me&&!$('a
 function ingest(list){
   let touched=new Set(),needUsers=false,newIncoming=[];
   for(const m of list){
-    lastId=Math.max(lastId,m.id);
+
     const o=other(m);const p=pairOf(o);
     if(!users.some(u=>u.id===o))needUsers=true;
     const arr=byPair.get(p)||[];
     if(m.kind==='del'){const t=arr.find(x=>x.id===+m.text);if(t){t.kind='deleted';t.text='';t.file=null}touched.add(p);continue}
-    if(!arr.some(x=>x.id===m.id))arr.push(m);
+    if(arr.some(x=>x.id===m.id)){touched.add(p);continue}
+    arr.push(m);
+    if(arr.length>1&&arr.at(-2).id>m.id)arr.sort((a,b)=>a.id-b.id);
     byPair.set(p,arr);touched.add(p);
     if(!firstLoad&&m.from!==me.id)newIncoming.push(m);
   }
@@ -356,12 +361,12 @@ function bubble(m,cont){
   if(mine&&!m.pend&&m.kind!=='deleted')meta.insertAdjacentHTML('beforeend',SVG_CHECK);
   if(m.kind==='deleted'){b.classList.add('del');const t=document.createElement('div');t.className='txt';t.textContent='🚫 Mensagem apagada';t.prepend(meta);b.append(t);return b}
   const f=m.file;const src=f&&f.url?f.url:(f?'/api/file/'+f.id:'');
-  if(m.kind==='image'){b.classList.add('media');const img=document.createElement('img');img.loading='lazy';img.src=src;img.alt=f.name||'Foto';img.onclick=()=>openLb(src,f.id,f.name);b.append(img)}
-  else if(m.kind==='video'){b.classList.add('media');const v=document.createElement('video');v.controls=true;v.playsInline=true;v.preload='metadata';v.src=src+(f.url?'':'#t=0.1');b.append(v)}
+  if(m.kind==='image'){b.classList.add('media');const img=document.createElement('img');img.loading='lazy';img.decoding='async';img.src=src;img.alt=f.name||'Foto';img.onclick=()=>openLb(src,f.id,f.name);b.append(img)}
+  else if(m.kind==='video'){b.classList.add('media');const v=document.createElement('video');v.controls=true;v.playsInline=true;v.preload='none';v.src=src;b.append(v)}
   else if(m.kind==='voice'||m.kind==='audio'){
     const w=document.createElement('div');w.className='voice';
     if(m.kind==='voice'){const ic=document.createElement('div');ic.className='mic';ic.innerHTML=SVG_MIC;w.append(ic)}
-    const a=document.createElement('audio');a.controls=true;a.preload='metadata';a.src=src;w.append(a);b.append(w);
+    const a=document.createElement('audio');a.controls=true;a.preload='none';a.src=src;w.append(a);b.append(w);
     if(m.kind==='audio'){const n=document.createElement('div');n.className='txt';n.style.fontSize='13px';n.style.color='var(--mute)';n.textContent=f.name;b.append(n)}
   }
   else if(m.kind==='file'){
@@ -386,20 +391,54 @@ function bubble(m,cont){
   return b;
 }
 
+// Keep existing media connected, including while a pending upload is confirmed.
+const box=$('msgs');
+let pinned=true;
+box.addEventListener('scroll',()=>{
+  pinned=box.scrollHeight-box.scrollTop-box.clientHeight<72;
+},{passive:true});
+new ResizeObserver(()=>{if(pinned)box.scrollTop=box.scrollHeight}).observe(box);
+if(window.visualViewport){
+  const fit=()=>document.documentElement.style.setProperty('--screen',visualViewport.height+'px');
+  visualViewport.addEventListener('resize',fit);fit();
+}
 function renderMsgs(jump){
-  const box=$('msgs');const atBottom=jump||box.scrollHeight-box.scrollTop-box.clientHeight<120;
+  if(!cur)return;
   const p=pairOf(cur);
   const arr=(byPair.get(p)||[]).concat(pending.filter(x=>x.pair===p));
-  box.textContent='';
-  if(!arr.length){const w=document.createElement('div');w.id='welcome';const pp=document.createElement('p');pp.textContent='Nenhuma mensagem ainda. Manda um oi! 👋';w.append(pp);box.append(w);return}
+  if(jump||arr.at(-1)?.pend)pinned=true;
+  if(!arr.length){
+    box.innerHTML='<div id="welcome"><p>Nenhuma mensagem ainda. Manda um oi! 👋</p></div>';
+    return;
+  }
+  const old=new Map(Array.from(box.children,n=>[n.dataset.key,n]));
+  // Remove obsolete bubbles before positioning siblings so players stay connected.
+  const live=new Set(arr.map(m=>m.id+":"+m.kind));
+  for(const [key,node] of old){
+    if(!key||(!key.startsWith("day")&&!live.has(key))){node.remove();old.delete(key)}
+  }
+  let cursor=box.firstElementChild;
+  function place(key,create){
+    const el=old.get(key)||create();
+    el.dataset.key=key;
+    if(el!==cursor)box.insertBefore(el,cursor);
+    cursor=el.nextElementSibling;
+    old.delete(key);
+    return el;
+  }
   let lastDay=null,lastFrom=null;
   for(const m of arr){
     const k=dayKey(m.t);
-    if(k!==lastDay){const d=document.createElement('div');d.className='day';d.textContent=dayLabel(m.t);box.append(d);lastDay=k;lastFrom=null}
-    box.append(bubble(m,m.from===lastFrom));lastFrom=m.from;
+    if(k!==lastDay){
+      place('day'+m.id,()=>{const d=document.createElement('div');d.className='day';d.textContent=dayLabel(m.t);return d});
+      lastDay=k;lastFrom=null;
+    }
+    const cont=m.from===lastFrom;
+    place(m.id+':'+m.kind,()=>bubble(m,cont)).classList.toggle('cont',cont);
+    lastFrom=m.from;
   }
-  if(atBottom||arr[arr.length-1].from===me.id)box.scrollTop=box.scrollHeight;
-  for(const el of box.querySelectorAll('img,video'))el.addEventListener('load',()=>{if(atBottom)box.scrollTop=box.scrollHeight},{once:true});
+  for(const el of old.values())el.remove();
+  if(pinned)box.scrollTop=box.scrollHeight;
 }
 
 // ---------- enviar texto ----------
@@ -459,7 +498,7 @@ $('bmic').onclick=async()=>{
     const stream=await navigator.mediaDevices.getUserMedia({audio:true});
     const types=['audio/webm;codecs=opus','audio/mp4','audio/webm','audio/ogg;codecs=opus'];
     const mt=types.find(t=>MediaRecorder.isTypeSupported&&MediaRecorder.isTypeSupported(t))||'';
-    rec=new MediaRecorder(stream,mt?{mimeType:mt}:undefined);recChunks=[];recCancel=false;
+    rec=new MediaRecorder(stream,{audioBitsPerSecond:32000,...(mt?{mimeType:mt}:{})});recChunks=[];recCancel=false;
     rec.ondataavailable=e=>{if(e.data.size)recChunks.push(e.data)};
     rec.onstop=()=>{stream.getTracks().forEach(t=>t.stop());
       const type=(rec.mimeType||mt||'audio/webm').split(';')[0];
